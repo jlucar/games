@@ -594,6 +594,39 @@ window.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") e
     else if (state === "paused" || state === "shop") resume();
   });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  // Phone browsers (especially iPhone Safari) ignore "user-scalable=no", so a thumb on the
+  // joystick plus a thumb on the axe looks like a pinch, and quick taps look like a double-tap.
+  // Block both zoom gestures here.
+  const noZoom = { passive: false };
+  document.addEventListener("touchstart", (e) => { if (e.touches.length > 1) e.preventDefault(); }, noZoom);
+  document.addEventListener("touchmove", (e) => {
+    if (e.touches.length > 1 || (e.scale !== undefined && e.scale !== 1)) e.preventDefault();
+  }, noZoom);
+  for (const ev of ["gesturestart", "gesturechange", "gestureend"]) {
+    document.addEventListener(ev, (e) => e.preventDefault(), noZoom);
+  }
+  let lastTap = 0;
+  document.addEventListener("touchend", (e) => {
+    const now = Date.now();
+    if (now - lastTap < 350 && e.changedTouches.length === 1) {
+      e.preventDefault(); // stops double-tap zoom...
+      const btn = e.target.closest && e.target.closest("button");
+      if (btn && !btn.disabled) btn.click(); // ...but still presses a button tapped quickly twice
+    }
+    lastTap = now;
+  }, noZoom);
+
+  // If the page got zoomed in anyway, snap it back.
+  const viewport = document.querySelector('meta[name="viewport"]');
+  const unzoom = () => {
+    if (!window.visualViewport || window.visualViewport.scale <= 1.01 || !viewport) return;
+    const content = viewport.content;
+    viewport.content = content.replace("initial-scale=1.0", "initial-scale=1.01");
+    setTimeout(() => { viewport.content = content; }, 50);
+  };
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", unzoom);
+  window.addEventListener("orientationchange", unzoom);
 })();
 
 window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
