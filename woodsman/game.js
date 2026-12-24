@@ -8,7 +8,7 @@ const NIGHT_START = 120; // when it's properly night (and cold)
 const DAWN = 168; // when the sky starts getting light again
 const START_TIME = 20;
 
-const COST = { fire: 5, fuel: 2, home: 15, homeStep: 5 }; // each home costs homeStep more than the last
+const COST = { fire: 5, fuel: 2, home: 15, homeStep: 10 }; // each home costs homeStep more than the last
 const FIRE_FUEL = 60; // seconds a new fire burns
 const FUEL_PER_ADD = 30; // seconds added by F
 const FIRE_MAX_FUEL = 180;
@@ -33,9 +33,24 @@ const KING = { hp: 12, sight: 700, speed: 150, damage: 25, cooldown: 1.1, fireFe
 // The golden tree only appears at night.
 const GOLD_TREE_HP = 10; // swings to bring it down
 const GOLD_COINS = 10;
-// Powerups you can buy with coins. Each lasts BOOST_DAYS days.
+// Powerups you can buy with diamonds. Each lasts BOOST_DAYS days.
 const BOOST_DAYS = 2; // each purchase adds this many days, so buying again stacks up time
 const BOOST_MAX_DAYS = 6;
+
+// A dog roams the forest. The game never mentions it: you have to find it yourself.
+// A wild dog chases and bites you, but give it meat (E) and it becomes your companion.
+const DOG = {
+  r: 12, sight: 230, giveUp: 450, wildSpeed: 185, wander: 50,
+  bite: 4, biteCd: 1.4, // a wild dog's bite
+  follow: 55, runSpeed: 260, // a tame dog stays close behind you
+  guardRange: 260, barkCd: [12, 18], scare: 5, // chases off one bear now and then (never the King)
+  huntRange: 320, huntBite: 1, huntCd: 1.1, // with the hunting skill it bites bears too
+};
+
+// Skills are bought once and last forever.
+const SKILLS = [
+  { id: "hunt", key: "4", icon: "🐕", name: "Hunting dog", cost: 15, info: "your dog attacks bears with you", needsDog: true },
+];
 
 // The pesky raccoon: shows up in the daytime every 2 days (day 1, 3, 5...).
 // He sprints faster than you, but tires out, so stay on his tail to catch him.
@@ -86,10 +101,12 @@ const ui = {
   meat: document.getElementById("meat"),
   coins: document.getElementById("coins"),
   goal: document.getElementById("goal"),
-  shop: document.getElementById("shop"),
+  shopBtn: document.getElementById("shop-btn"),
+  boosts: document.getElementById("boosts"),
   day: document.getElementById("day"),
   homes: document.getElementById("homes"),
   people: document.getElementById("people"),
+  crown: document.getElementById("crown"),
   clockIcon: document.getElementById("clock-icon"),
   prompts: document.getElementById("prompts"),
   toast: document.getElementById("toast"),
@@ -197,6 +214,7 @@ const sfx = {
   eat: () => { for (let i = 0; i < 3; i++) noise(0.06, "bandpass", 2500, 0.3, i * 0.13); },
   build: () => { beep(220, 110, 0.12, "triangle", 0.5); beep(220, 110, 0.12, "triangle", 0.5, 0.18); },
   hurt: () => beep(320, 120, 0.25, "sawtooth", 0.15),
+  woof: () => { beep(520, 260, 0.09, "square", 0.12); noise(0.08, "bandpass", 700, 0.2); beep(480, 230, 0.1, "square", 0.12, 0.16); noise(0.08, "bandpass", 700, 0.2, 0.16); },
   squeak: () => { beep(1400, 2200, 0.08, "square", 0.08); beep(1600, 2600, 0.08, "square", 0.08, 0.1); },
   cheer: () => [523, 659, 784, 1047].forEach((f, i) => beep(f, f, 0.25, "triangle", 0.3, i * 0.12)),
   growl: (big = false) => {
@@ -229,8 +247,8 @@ const sfx = {
 };
 
 // ---------- Game state ----------
-let state; // "start" | "playing" | "paused" | "over"
-let player, trees, bears, king, goldTree, raccoon, fires, homes, villagers, floaters, time, day, flags, won, toastTimer;
+let state; // "start" | "playing" | "paused" | "shop" | "over"
+let player, trees, bears, king, goldTree, raccoon, dog, fires, homes, villagers, floaters, time, day, flags, won, toastTimer;
 
 function newGame(quiet = false) {
   player = {
@@ -239,7 +257,9 @@ function newGame(quiet = false) {
     swing: 0, cooldown: 0, hurt: 0, walk: 0,
     health: 100, food: 80, warmth: 100,
     lumber: 0, meat: 1, coins: 0,
+    kingsDefeated: 0,
     boosts: { speed: 0, axe: 0, armor: 0 }, // seconds left
+    skills: { hunt: false }, // forever
     moving: false,
     kx: 0, ky: 0,
   };
@@ -261,6 +281,7 @@ function newGame(quiet = false) {
   king = null;
   goldTree = null;
   raccoon = null;
+  dog = spawnDog();
   time = START_TIME;
   day = 1;
   flags = {};
@@ -313,6 +334,11 @@ function spawnGoldTree() {
   return null;
 }
 
+function spawnDog() {
+  return { ...farSpot(700), r: DOG.r, tame: false, mode: "wander", modeT: 0, angle: rand(0, Math.PI * 2),
+    walk: 0, biteCd: 0, barkCd: 8, target: null, sit: 0 };
+}
+
 const isRaccoonDay = () => (day - 1) % RACCOON.every === 0;
 
 function spawnRaccoon() {
@@ -328,21 +354,102 @@ function compass(from, to) {
   return ns + ew || "nearby";
 }
 
+const daysLeft = (id) => (player.boosts[id] / DAY_LENGTH).toFixed(1);
+const isMaxed = (id) => player.boosts[id] + BOOST_DAYS * DAY_LENGTH > BOOST_MAX_DAYS * DAY_LENGTH + 1;
+
+// Buys a powerup and returns a message for the shop window.
 function buy(id) {
   const item = SHOP.find((s) => s.id === id);
-  if (player.coins < item.cost) {
-    return toast(`${item.icon} ${item.name} costs ${item.cost} 🪙. Chop the golden tree or catch the raccoon 🦝!`, 2.5);
-  }
-  const left = player.boosts[id];
-  if (left + BOOST_DAYS * DAY_LENGTH > BOOST_MAX_DAYS * DAY_LENGTH + 1) {
-    return toast(`${item.icon} You already have ${(left / DAY_LENGTH).toFixed(1)} days of ${item.name.toLowerCase()}. Max is ${BOOST_MAX_DAYS} days!`, 2.5);
-  }
+  if (isMaxed(id)) return `${item.icon} You already have ${daysLeft(id)} days of ${item.name.toLowerCase()}. ${BOOST_MAX_DAYS} days is the most!`;
+  if (player.coins < item.cost) return `${item.icon} You need ${item.cost - player.coins} more 💎 for the ${item.name.toLowerCase()}.`;
+  const had = player.boosts[id] > 0;
   player.coins -= item.cost;
-  player.boosts[id] = left + BOOST_DAYS * DAY_LENGTH;
+  player.boosts[id] += BOOST_DAYS * DAY_LENGTH;
   sfx.cheer();
-  toast(left > 0
-    ? `${item.icon} +${BOOST_DAYS} days of ${item.name.toLowerCase()}! ${(player.boosts[id] / DAY_LENGTH).toFixed(1)} days left`
-    : `${item.icon} ${item.name}! ${item.info} for ${BOOST_DAYS} days`, 2.5);
+  return had
+    ? `${item.icon} +${BOOST_DAYS} more days! ${daysLeft(id)} days of ${item.name.toLowerCase()} left`
+    : `${item.icon} You got the ${item.name.toLowerCase()}! ${item.info} for ${BOOST_DAYS} days`;
+}
+
+// ---------- Shop window ----------
+let shopMsg = "";
+function openShop() {
+  if (state !== "playing") return;
+  state = "shop";
+  keys.clear();
+  axeHeld = false;
+  shopMsg = "";
+  renderShop();
+}
+
+function closeShop() {
+  if (state === "shop") resume();
+}
+
+function renderShop() {
+  const cards = SHOP.map((item) => {
+    const active = player.boosts[item.id] > 0;
+    const maxed = isMaxed(item.id);
+    const poor = player.coins < item.cost;
+    const label = maxed ? "Full" : poor ? `Need ${item.cost - player.coins} more 💎` : `${active ? `+${BOOST_DAYS} days` : "Buy"} · ${item.cost} 💎`;
+    return `
+      <div class="shop-card${active ? " active" : ""}">
+        <div class="shop-icon">${item.icon}</div>
+        <div class="shop-name"><kbd>${item.key}</kbd> ${item.name}</div>
+        <div class="shop-info">${item.info}</div>
+        <div class="shop-left">${active ? `✅ ${daysLeft(item.id)} days left` : `Lasts ${BOOST_DAYS} days`}</div>
+        <button class="shop-buy" data-id="${item.id}"${maxed || poor ? " disabled" : ""}>${label}</button>
+      </div>`;
+  }).join("");
+  const skills = SKILLS.filter(skillAvailable).map((skill) => {
+    const owned = player.skills[skill.id];
+    const poor = player.coins < skill.cost;
+    const label = owned ? "Learned ✅" : poor ? `Need ${skill.cost - player.coins} more 💎` : `Buy · ${skill.cost} 💎`;
+    return `
+      <div class="shop-card skill${owned ? " active" : ""}">
+        <div class="shop-icon">${skill.icon}</div>
+        <div class="shop-name"><kbd>${skill.key}</kbd> ${skill.name}</div>
+        <div class="shop-info">${skill.info}</div>
+        <div class="shop-left">${owned ? "✅ Yours forever" : "Lasts forever"}</div>
+        <button class="shop-buy" data-id="${skill.id}"${owned || poor ? " disabled" : ""}>${label}</button>
+      </div>`;
+  }).join("");
+  showPanel(`
+    <div class="shop-panel">
+      <h1>🛒 Shop</h1>
+      <p class="shop-coins">You have <b>${player.coins}</b> 💎</p>
+      <h2 class="shop-section">⚡ Powerups <span>last ${BOOST_DAYS} days</span></h2>
+      <div class="shop-cards">${cards}</div>
+      ${skills ? `<h2 class="shop-section">⭐ Skills <span>last forever</span></h2><div class="shop-cards">${skills}</div>` : ""}
+      <p class="shop-msg">${shopMsg || "Get 💎 from the ✨ golden tree at night and the 🦝 raccoon in the day. Buy again to stack more days."}</p>
+      <button id="close-shop" class="shop-close">Back to the woods</button>
+    </div>
+  `);
+  document.getElementById("close-shop").onclick = closeShop;
+}
+
+function skillAvailable(skill) {
+  return !skill.needsDog || (dog && dog.tame);
+}
+
+function buySkill(id) {
+  const skill = SKILLS.find((s) => s.id === id);
+  if (!skillAvailable(skill)) return "";
+  if (player.skills[id]) return `${skill.icon} You already know ${skill.name.toLowerCase()}!`;
+  if (player.coins < skill.cost) return `${skill.icon} You need ${skill.cost - player.coins} more 💎 for ${skill.name.toLowerCase()}.`;
+  player.coins -= skill.cost;
+  player.skills[id] = true;
+  sfx.cheer();
+  sfx.woof();
+  return `${skill.icon} Your dog learned to hunt! It will attack bears near you. Forever!`;
+}
+
+function shopBuy(id) {
+  if (state !== "shop") return;
+  const msg = SKILLS.some((s) => s.id === id) ? buySkill(id) : buy(id);
+  if (!msg) return;
+  shopMsg = msg;
+  renderShop();
 }
 
 const allBears = () => (king ? [...bears, king] : bears);
@@ -385,6 +492,11 @@ window.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if ([" ", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) e.preventDefault();
 
+  if (state === "shop") {
+    if (k === "escape" || k === "q" || k === "p") closeShop();
+    else if ([...SHOP, ...SKILLS].some((s) => s.key === k)) shopBuy([...SHOP, ...SKILLS].find((s) => s.key === k).id);
+    return;
+  }
   if (state !== "playing") {
     if ((k === "enter" || k === " ") && (state === "start" || state === "over")) newGame();
     else if ((k === "escape" || k === "p") && state === "paused") resume();
@@ -404,7 +516,7 @@ function doAction(k) {
   else if (k === "b") buildFire();
   else if (k === "f") addFuel();
   else if (k === "h") buildHome();
-  else if (SHOP.some((s) => s.key === k)) buy(SHOP.find((s) => s.key === k).id);
+  else if (k === "q") openShop();
   else if (k === "m") { muted = !muted; toast(muted ? "🔇 Sound off" : "🔊 Sound on", 1.5); }
   else if (k === "escape" || k === "p") pause();
 }
@@ -467,16 +579,19 @@ window.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") e
     e.preventDefault();
     doAction(chip.dataset.key);
   });
-  ui.shop.addEventListener("pointerdown", (e) => {
-    const row = e.target.closest("[data-id]");
-    if (!row) return;
-    e.preventDefault();
-    if (state === "playing") buy(row.dataset.id);
+  document.getElementById("shop-btn").addEventListener("click", (e) => {
+    e.currentTarget.blur();
+    if (state === "shop") closeShop();
+    else openShop();
+  });
+  ui.panel.addEventListener("click", (e) => {
+    const btn = e.target.closest(".shop-buy");
+    if (btn && !btn.disabled) shopBuy(btn.dataset.id);
   });
   document.getElementById("pause-btn").addEventListener("click", (e) => {
     e.currentTarget.blur(); // so Space doesn't press it again
     if (state === "playing") pause();
-    else if (state === "paused") resume();
+    else if (state === "paused" || state === "shop") resume();
   });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 })();
@@ -513,22 +628,7 @@ function swing() {
     bear.ky = player.face.y * push;
     if (!bear.king) bear.mode = "chase";
     sfx.hit();
-    if (bear.hp <= 0) {
-      bear.dead = true;
-      if (bear.king) {
-        player.meat += KING.meat;
-        addFloater(bear.x, bear.y, `+${KING.meat} 🍖`);
-        toast("👑 You defeated the King Bear!", 3.5);
-        sfx.cheer();
-        king = null;
-        flags.kingDefeated = true;
-      } else {
-        bear.respawn = 45;
-        player.meat += 3;
-        addFloater(bear.x, bear.y, "+3 🍖");
-        toast("You got meat! Press E to eat 🍖", 2.5);
-      }
-    }
+    if (bear.hp <= 0) killBear(bear);
     return;
   }
 
@@ -541,6 +641,27 @@ function swing() {
   sfx.whoosh();
 }
 
+function killBear(bear) {
+  bear.dead = true;
+  if (bear.king) {
+    player.meat += KING.meat;
+    addFloater(bear.x, bear.y, `+${KING.meat} 🍖`);
+    sfx.cheer();
+    king = null;
+    player.kingsDefeated++;
+    if (!checkWin()) {
+      toast(homes.length >= GOAL_HOMES || player.kingsDefeated > 1
+        ? "👑 You defeated the King Bear!"
+        : `👑 You defeated the King Bear! Now build ${GOAL_HOMES} homes to win`, 3.5);
+    }
+  } else {
+    bear.respawn = 45;
+    player.meat += 3;
+    addFloater(bear.x, bear.y, "+3 🍖");
+    toast("You got meat! Press E to eat 🍖", 2.5);
+  }
+}
+
 function chopTree(tree, amount = 3, power = 1) {
   tree.hp -= power;
   tree.shake = 0.25;
@@ -549,10 +670,10 @@ function chopTree(tree, amount = 3, power = 1) {
     trees = trees.filter((t) => t !== tree);
     goldTree = null;
     player.coins += GOLD_COINS;
-    addFloater(tree.x, tree.y, `+${GOLD_COINS} 🪙`);
+    addFloater(tree.x, tree.y, `+${GOLD_COINS} 💎`);
     sfx.timber();
     sfx.cheer();
-    toast(`✨ ${GOLD_COINS} coins! Press 1, 2 or 3 to buy a powerup`, 3.5);
+    toast(`✨ You got ${GOLD_COINS} diamonds 💎! Open the 🛒 shop to buy a powerup`, 3.5);
     return;
   }
   tree.alive = false;
@@ -563,7 +684,21 @@ function chopTree(tree, amount = 3, power = 1) {
   if (dist(tree, player) < 450) sfx.timber();
 }
 
+const wildDogNearby = () => dog && !dog.tame && dist(dog, player) < 80;
+
+function tameDog() {
+  if (player.meat <= 0) return toast("🐕 Grrr! The dog looks hungry...", 2);
+  player.meat--;
+  dog.tame = true;
+  dog.mode = "follow";
+  addFloater(dog.x, dog.y - 20, "❤️");
+  sfx.eat();
+  sfx.woof();
+  toast("🐕 The dog loves you! Now it's your buddy and will help keep bears away", 4);
+}
+
 function eat() {
+  if (wildDogNearby()) return tameDog();
   const v = hungryNearby();
   if (v) {
     if (player.meat <= 0) return toast("No meat to share! Hunt a bear 🐻", 2);
@@ -632,22 +767,31 @@ function buildHome() {
   setTimeout(sfx.build, 350);
   addFloater(v.x, v.y - 24, "Hello! 👋");
 
-  if (homes.length >= GOAL_HOMES && !won) {
-    won = true;
-    sfx.cheer();
-    state = "paused";
-    showPanel(`
-      <h1>🎉 Your village is complete!</h1>
-      <p>You built <b>${homes.length} homes</b> for <b>${villagers.length + 1} woodsmen</b> by Day ${day}.</p>
-      <p>Keep playing to make it even bigger!</p>
-      <button id="resume">Keep playing</button>
-    `);
-    document.getElementById("resume").onclick = resume;
+  if (checkWin()) return;
+  if (homes.length === GOAL_HOMES) {
+    toast(`🏠 ${GOAL_HOMES} homes! Now defeat the 👑 King Bear at night to win`, 4);
   } else {
     toast(homes.length === 1
       ? "🏠 Home built! A new woodsman moved in. Bears can't get inside"
       : `🏠 Home ${homes.length} of ${GOAL_HOMES}! Another woodsman moved in`, 3);
   }
+}
+
+// You win with GOAL_HOMES homes and at least one King Bear defeated.
+function checkWin() {
+  if (won || homes.length < GOAL_HOMES || player.kingsDefeated < 1) return false;
+  won = true;
+  sfx.cheer();
+  state = "paused";
+  showPanel(`
+    <h1>🎉 Your village is complete!</h1>
+    <p>You built <b>${homes.length} homes</b> for <b>${villagers.length + 1} woodsmen</b>
+      and defeated the 👑 King Bear by Day ${day}.</p>
+    <p>Keep playing to make it even bigger!</p>
+    <button id="resume">Keep playing</button>
+  `);
+  document.getElementById("resume").onclick = resume;
+  return true;
 }
 
 function pause() {
@@ -835,7 +979,7 @@ function update(dt) {
   }
   if (before < RACCOON.appear && time >= RACCOON.appear && isRaccoonDay()) {
     raccoon = spawnRaccoon();
-    toast(`🦝 A pesky raccoon is hiding somewhere to the ${compass(player, raccoon)}! Catch him for ${RACCOON.coins} 🪙`, 4.5);
+    toast(`🦝 A pesky raccoon is hiding somewhere to the ${compass(player, raccoon)}! Catch him for ${RACCOON.coins} 💎`, 4.5);
   }
   if (before < DUSK && time >= DUSK && raccoon) {
     raccoon = null;
@@ -939,6 +1083,7 @@ function update(dt) {
   for (const b of bears) updateBear(b, dt, sheltered);
   if (king) updateBear(king, dt, sheltered);
   if (raccoon) updateRaccoon(raccoon, dt);
+  if (dog) updateDog(dog, dt, sheltered);
 
   for (const f of floaters) { f.t -= dt; f.y -= 30 * dt; }
   floaters = floaters.filter((f) => f.t > 0);
@@ -959,14 +1104,101 @@ function morning() {
   toast(msg, 4);
 }
 
+function updateDog(g, dt, playerSafe) {
+  g.biteCd -= dt;
+  g.barkCd -= dt;
+  const d = dist(g, player);
+  let speed = 0, goal = null, ignoreTrees = false;
+
+  if (!g.tame) {
+    if (g.mode !== "chase" && d < DOG.sight && !playerSafe) {
+      g.mode = "chase";
+      addFloater(g.x, g.y - 20, "Grrr!");
+      sfx.woof();
+    } else if (g.mode === "chase" && (d > DOG.giveUp || playerSafe)) {
+      g.mode = "wander";
+    }
+    if (g.mode === "chase") {
+      goal = player;
+      speed = d > player.r + g.r + 8 ? DOG.wildSpeed : 0;
+      if (d < player.r + g.r + 14 && g.biteCd <= 0) {
+        g.biteCd = DOG.biteCd;
+        const damage = Math.round(DOG.bite * (player.boosts.armor > 0 ? 0.5 : 1));
+        player.health -= damage;
+        player.hurt = 0.3;
+        addFloater(player.x, player.y - 20, `-${damage} ❤️ 🐕`);
+        sfx.hurt();
+        sfx.woof();
+      }
+    } else {
+      g.modeT -= dt;
+      if (g.modeT <= 0) { g.angle = rand(0, Math.PI * 2); g.modeT = rand(1.5, 4); g.sit = Math.random() < 0.35 ? 1 : 0; }
+      speed = g.sit ? 0 : DOG.wander;
+    }
+  } else {
+    const bearsNear = bears.filter((b) => !b.dead && !(b.scared > 0) && dist(b, player) < DOG.huntRange);
+    if (g.target && (g.target.dead || dist(g.target, player) > DOG.huntRange + 120 ||
+        (g.mode === "guard" && g.target.scared > 0))) g.target = null;
+
+    if (!g.target && player.skills.hunt && bearsNear.length) {
+      g.target = bearsNear.sort((a, b) => dist(a, player) - dist(b, player))[0];
+      g.mode = "hunt";
+      sfx.woof();
+    } else if (!g.target && g.barkCd <= 0) {
+      const threat = bearsNear.find((b) => b.mode === "chase" && dist(b, player) < DOG.guardRange);
+      if (threat) { g.target = threat; g.mode = "guard"; }
+    }
+
+    if (g.target) {
+      const td = dist(g, g.target);
+      goal = g.target;
+      speed = td > 34 ? DOG.runSpeed : 0;
+      ignoreTrees = true;
+      if (g.mode === "guard" && td < 90) {
+        // WOOF! The bear runs off for a bit.
+        g.target.scared = DOG.scare;
+        g.barkCd = rand(...DOG.barkCd);
+        addFloater(g.x, g.y - 22, "WOOF!");
+        sfx.woof();
+        g.target = null;
+      } else if (g.mode === "hunt" && td < 40 && g.biteCd <= 0) {
+        const b = g.target;
+        g.biteCd = DOG.huntCd;
+        b.hp -= DOG.huntBite;
+        b.hurt = 0.25;
+        const len = td || 1;
+        b.kx = ((b.x - g.x) / len) * 200;
+        b.ky = ((b.y - g.y) / len) * 200;
+        sfx.hit();
+        sfx.woof();
+        if (b.hp <= 0) { killBear(b); g.target = null; }
+      }
+    } else {
+      g.mode = "follow";
+      const spot = { x: player.x - player.face.x * DOG.follow, y: player.y - player.face.y * DOG.follow };
+      const sd = dist(g, spot);
+      if (sd > 20) { goal = spot; speed = Math.min(DOG.runSpeed, sd * 4); }
+      ignoreTrees = true;
+    }
+  }
+
+  if (goal && speed > 0) g.angle = Math.atan2(goal.y - g.y, goal.x - g.x);
+  else if (!goal && g.tame) g.angle = Math.atan2(player.y - g.y, player.x - g.x);
+  if (speed > 0) g.walk += dt * speed * 0.07;
+  const ox = g.x, oy = g.y;
+  moveCircle(g, Math.cos(g.angle) * speed * dt, Math.sin(g.angle) * speed * dt, g.r, !g.tame, ignoreTrees);
+  if (!g.tame && g.mode === "wander" && speed > 0 && Math.hypot(g.x - ox, g.y - oy) < speed * dt * 0.3) g.modeT = 0;
+  g.moving = speed > 0;
+}
+
 function updateRaccoon(r, dt) {
   const d = dist(r, player);
   if (d < player.r + r.r + 6) {
     raccoon = null;
     player.coins += RACCOON.coins;
-    addFloater(r.x, r.y - 10, `+${RACCOON.coins} 🪙`);
+    addFloater(r.x, r.y - 10, `+${RACCOON.coins} 💎`);
     sfx.cheer();
-    toast(`🦝 Gotcha! The raccoon gave you ${RACCOON.coins} coins. Spend them in the shop!`, 3.5);
+    toast(`🦝 Gotcha! The raccoon gave you ${RACCOON.coins} diamonds 💎. Spend them in the shop!`, 3.5);
     return;
   }
 
@@ -1027,7 +1259,14 @@ function updateBear(b, dt, playerSafe) {
   const d = dist(b, player);
   const scaryFire = litFireNear(b, b.king ? KING.fireFear : BEAR_FIRE_FEAR);
 
-  if (scaryFire) {
+  b.scared = Math.max(0, (b.scared || 0) - dt);
+
+  if (b.scared > 0) {
+    // Chased off by your dog
+    b.mode = "flee";
+    b.angle = Math.atan2(b.y - player.y, b.x - player.x);
+    b.speed = 150;
+  } else if (scaryFire) {
     b.mode = "flee";
     b.angle = Math.atan2(b.y - scaryFire.y, b.x - scaryFire.x);
     b.speed = 110;
@@ -1412,6 +1651,62 @@ function drawBear(b) {
   }
 }
 
+function drawDog(g, now) {
+  ctx.save();
+  ctx.translate(g.x, g.y);
+  ctx.fillStyle = "rgba(0,0,0,0.22)";
+  ctx.beginPath(); ctx.ellipse(2, 5, 18, 12, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.rotate(g.angle);
+  const fur = g.tame ? "#c98b4a" : "#8a6a4a";
+  const dark = g.tame ? "#8a5a2b" : "#5a4430";
+  const bob = g.moving ? Math.sin(g.walk) * 2.5 : 0;
+  ctx.fillStyle = dark;
+  for (const [lx, ly] of [[8, 8], [8, -8], [-8, 8], [-8, -8]]) {
+    ctx.beginPath(); ctx.arc(lx + (ly > 0 ? bob : -bob), ly, 3.4, 0, Math.PI * 2); ctx.fill();
+  }
+  // wagging tail: happy dogs wag fast
+  const wag = Math.sin(now * (g.tame ? 16 : 5)) * (g.tame ? 0.6 : 0.25);
+  ctx.save();
+  ctx.translate(-13, 0);
+  ctx.rotate(Math.PI + wag);
+  ctx.strokeStyle = fur; ctx.lineWidth = 4; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(8, 3, 13, -2); ctx.stroke();
+  ctx.restore();
+  // body
+  ctx.fillStyle = fur;
+  ctx.beginPath(); ctx.ellipse(0, 0, 14, 9.5, 0, 0, Math.PI * 2); ctx.fill();
+  if (!g.tame) { // scruffy patches
+    ctx.fillStyle = dark;
+    ctx.beginPath(); ctx.ellipse(-3, 3, 5, 3.5, 0.5, 0, Math.PI * 2); ctx.fill();
+  }
+  // collar or hunting bandana
+  if (g.tame) {
+    ctx.fillStyle = player.skills.hunt ? "#2f6fdc" : "#e63946";
+    ctx.beginPath(); ctx.ellipse(10, 0, 3, 7.5, 0, 0, Math.PI * 2); ctx.fill();
+    if (player.skills.hunt) { ctx.beginPath(); ctx.moveTo(9, -4); ctx.lineTo(3, 0); ctx.lineTo(9, 4); ctx.fill(); }
+    else { ctx.fillStyle = "#ffd23f"; ctx.beginPath(); ctx.arc(11, 0, 1.8, 0, Math.PI * 2); ctx.fill(); }
+  }
+  // head, floppy ears and snout
+  ctx.fillStyle = fur;
+  ctx.beginPath(); ctx.arc(16, 0, 7.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = dark;
+  ctx.beginPath(); ctx.ellipse(13, 7, 4.5, 2.6, 0.4, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(13, -7, 4.5, 2.6, -0.4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = g.tame ? "#e0b07a" : "#a88a6a";
+  ctx.beginPath(); ctx.ellipse(22, 0, 4.5, 3.6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#111";
+  ctx.beginPath(); ctx.arc(26, 0, 1.9, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(18, 3.3, 1.3, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(18, -3.3, 1.3, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  if (!g.tame && g.mode === "chase") {
+    ctx.font = "15px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("💢", g.x + 12, g.y - 18);
+  }
+}
+
 function drawRaccoon(r, now) {
   ctx.save();
   ctx.translate(r.x, r.y);
@@ -1549,6 +1844,7 @@ function render(now) {
   const things = [];
   for (const t of trees) if (t.alive && inView(t)) things.push({ y: t.y, draw: () => drawTree(t, now) });
   for (const b of allBears()) if (!b.dead && inView(b)) things.push({ y: b.y, draw: () => drawBear(b) });
+  if (dog && inView(dog)) things.push({ y: dog.y, draw: () => drawDog(dog, now) });
   if (raccoon && inView(raccoon)) things.push({ y: raccoon.y, draw: () => drawRaccoon(raccoon, now) });
   for (const v of villagers) if (v.mode !== "sleep" && inView(v)) things.push({ y: v.y, draw: () => drawVillager(v, now) });
   things.push({ y: player.y, draw: () => drawWoodsman(player, now) });
@@ -1620,23 +1916,23 @@ function updateHud() {
   ui.meat.textContent = player.meat;
   ui.coins.textContent = player.coins;
   ui.goal.textContent = GOAL_HOMES;
-  for (const item of SHOP) {
-    const row = ui.shop.querySelector(`[data-id="${item.id}"]`);
-    const left = player.boosts[item.id];
-    row.classList.toggle("can", player.coins >= item.cost);
-    row.classList.toggle("active", left > 0);
-    row.querySelector(".timer").textContent = left > 0 ? `${(left / DAY_LENGTH).toFixed(1)} days` : "";
-  }
+  ui.shopBtn.classList.toggle("can", SHOP.some((item) => player.coins >= item.cost && !isMaxed(item.id)) ||
+    SKILLS.some((skill) => skillAvailable(skill) && !player.skills[skill.id] && player.coins >= skill.cost));
+  const boosts = SHOP.filter((item) => player.boosts[item.id] > 0)
+    .map((item) => `<span title="${item.name}">${item.icon} ${daysLeft(item.id)}d</span>`).join("");
+  if (ui.boosts.innerHTML !== boosts) ui.boosts.innerHTML = boosts;
   ui.day.textContent = day;
   ui.homes.textContent = homes.length;
   ui.people.textContent = villagers.length + 1;
+  ui.crown.textContent = player.kingsDefeated > 0 ? "👑✅" : "👑❌";
   ui.clockIcon.textContent = time < DUSK ? "☀️" : time < NIGHT_START ? "🌅" : time < DAWN ? "🌙" : "🌄";
 
   const chips = [];
   const bear = bearInFront();
   if (bear) chips.push(["Space", bear.king ? "fight the King Bear! 👑" : "fight the bear! 🐻"]);
   else if (treeInFront()) chips.push(["Space", treeInFront().golden ? "chop the golden tree ✨" : "chop 🪓"]);
-  if (hungryNearby()) chips.push(["E", "feed woodsman 🍖", player.meat <= 0]);
+  if (wildDogNearby()) chips.push(["E", "give the dog meat 🍖", player.meat <= 0]);
+  else if (hungryNearby()) chips.push(["E", "feed woodsman 🍖", player.meat <= 0]);
   else if (player.meat > 0 && player.food < 90) chips.push(["E", "eat 🍖"]);
   if (fires.some((f) => dist(f, player) < 70)) chips.push(["F", `add wood (${COST.fuel} 🪵)`, player.lumber < COST.fuel]);
   chips.push(["B", `build fire (${COST.fire} 🪵)`, player.lumber < COST.fire]);
@@ -1661,21 +1957,13 @@ function frame(nowMs) {
   requestAnimationFrame(frame);
 }
 
-function buildShop() {
-  ui.shop.innerHTML = `<div class="shop-title">🪙 Shop</div>` + SHOP.map((item) => `
-    <div class="shop-item" data-id="${item.id}" title="${item.info}">
-      <kbd>${item.key}</kbd><span class="name">${item.icon} ${item.name}</span>
-      <span class="price">${item.cost} 🪙</span><span class="timer"></span>
-    </div>`).join("");
-}
-
 function showStart() {
   state = "start";
   showPanel(`
     <h1>🪓 Woodsman</h1>
-    <p><b>Goal:</b> build a village of ${GOAL_HOMES} homes 🏠. Every home brings a new woodsman who chops wood for you!</p>
-    <p>✨ A <b>golden tree</b> appears every night. Chop it down for 🪙 coins and buy powerups with <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>.</p>
-    <p>🦝 Every ${RACCOON.every} days a <b>pesky raccoon</b> hides in the woods in the daytime. He's fast but gets tired, so stay on his tail and catch him for ${RACCOON.coins} 🪙. Buying a powerup again stacks up more days.</p>
+    <p><b>Goal:</b> build a village of ${GOAL_HOMES} homes 🏠 and defeat the 👑 King Bear at least once. Every home brings a new woodsman who chops wood for you!</p>
+    <p>✨ A <b>golden tree</b> appears every night. Chop it down for 💎 <b>diamonds</b> and spend them in the 🛒 <b>shop</b> (<kbd>Q</kbd>) on powerups.</p>
+    <p>🦝 Every ${RACCOON.every} days a <b>pesky raccoon</b> hides in the woods in the daytime. He's fast but gets tired, so stay on his tail and catch him for ${RACCOON.coins} 💎. Buying a powerup again stacks up more days.</p>
     <p class="touch-only">📱 <b>On a tablet:</b> drag the joystick to walk, hold 🪓 to swing, and tap the buttons to eat, build and shop.</p>
     <ul>
       <li><kbd>WASD</kbd> or arrows: walk</li>
@@ -1683,7 +1971,7 @@ function showStart() {
       <li><kbd>E</kbd> eat meat (at least once a day!) or feed a hungry woodsman</li>
       <li><kbd>B</kbd> build a fire. Nights are cold, and bears fear fire</li>
       <li><kbd>F</kbd> add wood to a fire &nbsp; <kbd>H</kbd> build a home</li>
-      <li><kbd>P</kbd> pause &nbsp; <kbd>M</kbd> sound on/off</li>
+      <li><kbd>Q</kbd> shop &nbsp; <kbd>P</kbd> pause &nbsp; <kbd>M</kbd> sound on/off</li>
     </ul>
     <p>Each woodsman eats 1 🍖 every morning. Bears get bolder at night, and
       the 👑 <b>King Bear</b> with glowing red eyes only comes out after dark. Stay safe!</p>
@@ -1692,7 +1980,6 @@ function showStart() {
   document.getElementById("start").onclick = () => newGame();
 }
 
-buildShop();
 newGame(true);
 showStart();
 requestAnimationFrame(frame);

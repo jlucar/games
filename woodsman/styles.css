@@ -90,50 +90,89 @@ html, body {
 .clock, .community { font-size: 1.3rem; }
 .inventory { display: flex; gap: 14px; font-size: 1.3rem; }
 
-/* ---- Shop ---- */
-.shop {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 6px;
-  padding-top: 8px;
-  border-top: 2px solid rgba(255, 255, 255, 0.2);
-  font-size: 0.95rem;
-}
-
-.shop-title { font-weight: bold; text-align: right; }
-
-.shop-item {
+/* ---- Shop button and window ---- */
+.shop-btn {
   pointer-events: auto;
-  cursor: pointer;
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  grid-template-areas: "key name price" "key timer timer";
-  column-gap: 8px;
-  align-items: center;
-  padding: 3px 8px;
-  border-radius: 8px;
-  opacity: 0.55;
-}
-
-.shop-item kbd {
-  grid-area: key;
-  min-width: 22px;
-  padding: 0 6px;
-  font-family: inherit;
+  margin-top: 4px;
+  padding: 6px 14px;
+  font: inherit;
+  font-size: 1.1rem;
   font-weight: bold;
   color: #172c66;
   background: #ffd98e;
-  border-radius: 6px;
-  text-align: center;
+  border: 3px solid #172c66;
+  border-radius: 12px;
+  box-shadow: 3px 3px 0 #172c66;
+  text-shadow: none;
+  cursor: pointer;
 }
 
-.shop-item .name { grid-area: name; }
-.shop-item .price { grid-area: price; font-weight: bold; }
-.shop-item .timer { grid-area: timer; font-size: 0.8rem; color: #b8f2c4; }
-.shop-item .timer:empty { display: none; }
-.shop-item.can { opacity: 1; }
-.shop-item.active { opacity: 1; background: rgba(184, 242, 196, 0.18); }
+.shop-btn kbd {
+  margin-left: 4px;
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  background: #fef6e4;
+  border: 2px solid #172c66;
+  border-radius: 6px;
+}
+
+.shop-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #172c66; }
+/* Glows when you have enough diamonds to buy something. */
+.shop-btn.can { animation: shop-glow 0.9s infinite alternate; }
+@keyframes shop-glow { to { background: #fff1b8; box-shadow: 3px 3px 0 #172c66, 0 0 14px 4px #ffd23f; } }
+
+.boosts { display: flex; gap: 10px; font-size: 1rem; color: #b8f2c4; }
+.boosts:empty { display: none; }
+
+.shop-panel h1 { margin-bottom: 0; }
+.shop-coins { margin: 4px 0 14px; font-size: 1.3rem; }
+.shop-section { margin: 14px 0 8px; font-size: 1.15rem; text-align: left; }
+.shop-section span { font-size: 0.85rem; font-weight: normal; color: #4a5a8a; }
+.shop-card.skill { border-style: double; border-width: 5px; }
+
+.shop-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.shop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 10px 12px;
+  background: #fff;
+  border: 3px solid #172c66;
+  border-radius: 16px;
+}
+
+.shop-card.active { background: #e3f9e8; }
+.shop-icon { font-size: 3rem; line-height: 1.1; }
+.shop-name { font-weight: bold; font-size: 1.1rem; }
+.shop-name kbd { font-size: 0.85rem; }
+.shop-info { font-size: 0.95rem; }
+.shop-left { font-size: 0.85rem; color: #4a5a8a; flex: 1; }
+
+.panel .shop-buy {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 6px;
+  font-size: 1rem;
+  background: #ffd98e;
+  box-shadow: 3px 3px 0 #172c66;
+}
+
+.panel .shop-buy:disabled {
+  color: #6b7280;
+  background: #e5e7eb;
+  border-color: #9ca3af;
+  box-shadow: none;
+  cursor: default;
+}
+
+.shop-msg { min-height: 2.9em; margin: 14px 0 0; font-weight: bold; }
 
 /* ---- Prompts and messages ---- */
 #prompts {
@@ -250,6 +289,8 @@ html, body {
 .panel button:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 #172c66; }
 
 @media (max-width: 640px) {
+  .shop-cards { grid-template-columns: 1fr; }
+  .shop-icon { font-size: 2.2rem; }
   .track { width: 90px; }
   .bar .label { width: 78px; font-size: 0.8rem; }
 }
@@ -305,9 +346,8 @@ body.touch .touch-only { display: block; }
 /* Make room for the joystick and axe button, and use bigger buttons for fingers. */
 body.touch #prompts { bottom: 24px; max-width: calc(100vw - 400px); }
 body.touch .chip { padding: 10px 16px; font-size: 1.05rem; }
-body.touch .chip kbd, body.touch .shop-item kbd { display: none; }
-body.touch .shop-item { padding: 6px 10px; }
-body.touch .shop-item { grid-template-areas: "name name price" "timer timer timer"; }
+body.touch .chip kbd, body.touch .shop-btn kbd, body.touch .shop-name kbd { display: none; }
+body.touch .shop-btn { padding: 10px 18px; font-size: 1.2rem; }
 .panel { max-height: 92vh; overflow-y: auto; touch-action: pan-y; }
 
 /* Narrow screens (phones in portrait): put the buttons above the joystick. */
@@ -316,3 +356,15 @@ body.touch .shop-item { grid-template-areas: "name name price" "timer timer time
   #joystick { width: 130px; height: 130px; }
   #axe-btn { width: 96px; height: 96px; font-size: 46px; }
 }
+
+/* Keep the shop window short enough to fit a laptop or tablet screen. */
+.panel:has(.shop-panel) { padding: 18px 24px; }
+.shop-panel h1 { font-size: 2rem; }
+.shop-coins { margin: 0 0 4px; font-size: 1.15rem; }
+.shop-section { margin: 8px 0 6px; }
+.shop-card { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 2px 6px; padding: 8px 8px 10px; }
+.shop-icon { width: 100%; font-size: 1.8rem; line-height: 1.2; }
+.shop-name { align-self: center; }
+.shop-info, .shop-left { width: 100%; }
+.shop-msg { min-height: 2.6em; margin-top: 8px; }
+.panel .shop-close { margin-top: 4px; padding: 10px 26px; font-size: 1.15rem; }
