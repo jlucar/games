@@ -359,6 +359,12 @@ window.addEventListener("keydown", (e) => {
 
   keys.add(k);
   if (e.repeat) return;
+  doAction(k);
+});
+
+// Shared by the keyboard, the on-screen buttons and the shop.
+function doAction(k) {
+  if (state !== "playing") return;
   if (k === " ") swing();
   else if (k === "e") eat();
   else if (k === "b") buildFire();
@@ -367,7 +373,79 @@ window.addEventListener("keydown", (e) => {
   else if (SHOP.some((s) => s.key === k)) buy(SHOP.find((s) => s.key === k).id);
   else if (k === "m") { muted = !muted; toast(muted ? "🔇 Sound off" : "🔊 Sound on", 1.5); }
   else if (k === "escape" || k === "p") pause();
-});
+}
+
+// ---------- Touch controls (tablets and phones) ----------
+const joy = { id: null, x: 0, y: 0 };
+let axeHeld = false;
+
+function enableTouch() {
+  document.body.classList.add("touch");
+}
+if (window.matchMedia && matchMedia("(pointer: coarse)").matches) enableTouch();
+window.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") enableTouch(); }, true);
+
+(() => {
+  const joyEl = document.getElementById("joystick");
+  const knob = document.getElementById("knob");
+  const axeBtn = document.getElementById("axe-btn");
+
+  const moveJoy = (e) => {
+    const r = joyEl.getBoundingClientRect();
+    let dx = e.clientX - (r.left + r.width / 2);
+    let dy = e.clientY - (r.top + r.height / 2);
+    const max = r.width / 2 - 18;
+    const d = Math.hypot(dx, dy);
+    if (d > max) { dx *= max / d; dy *= max / d; }
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    const mag = Math.hypot(dx, dy) / max;
+    if (mag < 0.15) { joy.x = 0; joy.y = 0; }
+    else { joy.x = dx / max; joy.y = dy / max; }
+  };
+  const endJoy = (e) => {
+    if (e.pointerId !== joy.id) return;
+    joy.id = null; joy.x = 0; joy.y = 0;
+    knob.style.transform = "";
+  };
+  joyEl.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    joy.id = e.pointerId;
+    try { joyEl.setPointerCapture(e.pointerId); } catch (err) { /* not a real pointer */ }
+    moveJoy(e);
+  });
+  joyEl.addEventListener("pointermove", (e) => { if (e.pointerId === joy.id) moveJoy(e); });
+  joyEl.addEventListener("pointerup", endJoy);
+  joyEl.addEventListener("pointercancel", endJoy);
+
+  axeBtn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    axeHeld = true;
+    doAction(" ");
+  });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) {
+    axeBtn.addEventListener(ev, () => { axeHeld = false; });
+  }
+
+  // Tap an action button or a shop item.
+  ui.prompts.addEventListener("pointerdown", (e) => {
+    const chip = e.target.closest("[data-key]");
+    if (!chip) return;
+    e.preventDefault();
+    doAction(chip.dataset.key);
+  });
+  ui.shop.addEventListener("pointerdown", (e) => {
+    const row = e.target.closest("[data-id]");
+    if (!row) return;
+    e.preventDefault();
+    if (state === "playing") buy(row.dataset.id);
+  });
+  document.getElementById("pause-btn").addEventListener("click", (e) => {
+    e.currentTarget.blur(); // so Space doesn't press it again
+    if (state === "playing") pause();
+    else if (state === "paused") resume();
+  });
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+})();
 
 window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 window.addEventListener("blur", () => { keys.clear(); if (state === "playing") pause(); });
@@ -541,6 +619,7 @@ function buildHome() {
 function pause() {
   state = "paused";
   keys.clear();
+  axeHeld = false;
   showPanel(`
     <h1>Paused</h1>
     <p>Take a break, woodsman.</p>
@@ -756,16 +835,19 @@ function update(dt) {
   if (keys.has("arrowright") || keys.has("d")) mx++;
   if (keys.has("arrowup") || keys.has("w")) my--;
   if (keys.has("arrowdown") || keys.has("s")) my++;
+  if (!mx && !my && (joy.x || joy.y)) { mx = joy.x; my = joy.y; }
   let vx = 0, vy = 0;
   player.moving = !!(mx || my);
   if (mx || my) {
     const len = Math.hypot(mx, my);
+    const amount = Math.min(1, len); // a small joystick tilt walks slowly
     player.face = { x: mx / len, y: my / len };
-    player.walk += dt * 10;
-    const speed = PLAYER_SPEED * (player.food <= 0 ? 0.7 : 1) * (player.boosts.speed > 0 ? 2 : 1);
+    player.walk += dt * 10 * amount;
+    const speed = PLAYER_SPEED * (player.food <= 0 ? 0.7 : 1) * (player.boosts.speed > 0 ? 2 : 1) * amount;
     vx = player.face.x * speed;
     vy = player.face.y * speed;
   }
+  if (axeHeld) swing();
   moveCircle(player, (vx + player.kx) * dt, (vy + player.ky) * dt, player.r, false);
   player.kx *= 0.85;
   player.ky *= 0.85;
@@ -1411,7 +1493,7 @@ function updateHud() {
   chips.push(["H", `build home (${homeCost()} 🪵)`, player.lumber < homeCost()]);
 
   const html = chips.map(([key, text, off]) =>
-    `<span class="chip${off ? " disabled" : ""}"><kbd>${key}</kbd>${text}</span>`).join("");
+    `<button class="chip${off ? " disabled" : ""}" data-key="${key === "Space" ? " " : key.toLowerCase()}"><kbd>${key}</kbd>${text}</button>`).join("");
   if (html !== lastPrompts) {
     ui.prompts.innerHTML = html;
     lastPrompts = html;
@@ -1443,6 +1525,7 @@ function showStart() {
     <h1>🪓 Woodsman</h1>
     <p><b>Goal:</b> build a village of ${GOAL_HOMES} homes 🏠. Every home brings a new woodsman who chops wood for you!</p>
     <p>✨ A <b>golden tree</b> appears every night. Chop it down for 🪙 coins and buy powerups with <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>.</p>
+    <p class="touch-only">📱 <b>On a tablet:</b> drag the joystick to walk, hold 🪓 to swing, and tap the buttons to eat, build and shop.</p>
     <ul>
       <li><kbd>WASD</kbd> or arrows: walk</li>
       <li><kbd>Space</kbd> swing your axe: chop trees for 🪵, fight bears for 🍖</li>

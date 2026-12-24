@@ -4,6 +4,11 @@ html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
+  touch-action: none; /* no scrolling or zooming while playing */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   background: #1f3d1f;
   font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
   color: #fff;
@@ -36,6 +41,21 @@ html, body {
 }
 
 .hud-right { align-items: flex-end; }
+
+.hud-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+.pause-btn {
+  pointer-events: auto;
+  padding: 2px 10px;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: bold;
+  color: #ffd98e;
+  background: transparent;
+  border: 2px solid rgba(255, 217, 142, 0.6);
+  border-radius: 8px;
+  cursor: pointer;
+}
 
 .back {
   pointer-events: auto;
@@ -84,6 +104,8 @@ html, body {
 .shop-title { font-weight: bold; text-align: right; }
 
 .shop-item {
+  pointer-events: auto;
+  cursor: pointer;
   display: grid;
   grid-template-columns: auto 1fr auto;
   grid-template-areas: "key name price" "key timer timer";
@@ -128,6 +150,10 @@ html, body {
 }
 
 .chip {
+  pointer-events: auto;
+  cursor: pointer;
+  font: inherit;
+  color: #fff;
   padding: 6px 12px;
   background: rgba(20, 30, 20, 0.7);
   border: 2px solid rgba(255, 255, 255, 0.3);
@@ -226,4 +252,67 @@ html, body {
 @media (max-width: 640px) {
   .track { width: 90px; }
   .bar .label { width: 78px; font-size: 0.8rem; }
+}
+
+/* ---- Touch controls (shown on tablets and phones) ---- */
+#touch, .touch-only { display: none; }
+body.touch #touch { display: block; }
+body.touch .touch-only { display: block; }
+
+#joystick {
+  position: fixed;
+  left: 24px;
+  bottom: 24px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  border: 3px solid rgba(255, 255, 255, 0.45);
+  touch-action: none;
+}
+
+#knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  border-radius: 50%;
+  background: rgba(255, 217, 142, 0.9);
+  border: 3px solid #172c66;
+  pointer-events: none;
+}
+
+#axe-btn {
+  position: fixed;
+  right: 28px;
+  bottom: 28px;
+  width: 110px;
+  height: 110px;
+  font-size: 54px;
+  line-height: 1;
+  border-radius: 50%;
+  background: rgba(255, 217, 142, 0.9);
+  border: 4px solid #172c66;
+  box-shadow: 4px 4px 0 #172c66;
+  touch-action: none;
+  cursor: pointer;
+}
+
+#axe-btn:active { transform: translate(2px, 2px) scale(0.96); box-shadow: 1px 1px 0 #172c66; }
+
+/* Make room for the joystick and axe button, and use bigger buttons for fingers. */
+body.touch #prompts { bottom: 24px; max-width: calc(100vw - 400px); }
+body.touch .chip { padding: 10px 16px; font-size: 1.05rem; }
+body.touch .chip kbd, body.touch .shop-item kbd { display: none; }
+body.touch .shop-item { padding: 6px 10px; }
+body.touch .shop-item { grid-template-areas: "name name price" "timer timer timer"; }
+.panel { max-height: 92vh; overflow-y: auto; touch-action: pan-y; }
+
+/* Narrow screens (phones in portrait): put the buttons above the joystick. */
+@media (max-width: 700px) {
+  body.touch #prompts { bottom: 190px; max-width: 94vw; }
+  #joystick { width: 130px; height: 130px; }
+  #axe-btn { width: 96px; height: 96px; font-size: 46px; }
 }
