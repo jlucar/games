@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Woodsman</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud">
+    <div class="hud-left">
+      <a class="back" href="../index.html">← All games</a>
+      <div class="bar" id="bar-health"><span class="label">❤️ Health</span><div class="track"><div class="fill"></div></div></div>
+      <div class="bar" id="bar-food"><span class="label">🍖 Food</span><div class="track"><div class="fill"></div></div></div>
+      <div class="bar" id="bar-warmth"><span class="label">🔥 Warmth</span><div class="track"><div class="fill"></div></div></div>
+    </div>
+    <div class="hud-right">
+      <div class="clock"><span id="clock-icon">☀️</span> Day <b id="day">1</b></div>
+      <div class="community" title="Homes built and woodsmen in your village">🏠 <b id="homes">0</b>/<span id="goal">10</span> &nbsp; 👥 <b id="people">1</b></div>
+      <div class="inventory">
+        <span title="Lumber">🪵 <b id="lumber">0</b></span>
+        <span title="Meat">🍖 <b id="meat">0</b></span>
+        <span title="Coins">🪙 <b id="coins">0</b></span>
+      </div>
+      <div class="shop" id="shop"></div>
+    </div>
+  </div>
+
+  <div id="prompts"></div>
+  <div id="toast"></div>
+
+  <div id="overlay">
+    <div class="panel" id="panel"></div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
