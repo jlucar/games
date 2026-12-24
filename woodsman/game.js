@@ -34,7 +34,19 @@ const KING = { hp: 12, sight: 700, speed: 150, damage: 25, cooldown: 1.1, fireFe
 const GOLD_TREE_HP = 10; // swings to bring it down
 const GOLD_COINS = 10;
 // Powerups you can buy with coins. Each lasts BOOST_DAYS days.
-const BOOST_DAYS = 2;
+const BOOST_DAYS = 2; // each purchase adds this many days, so buying again stacks up time
+const BOOST_MAX_DAYS = 6;
+
+// The pesky raccoon: shows up in the daytime every 2 days (day 1, 3, 5...).
+// He sprints faster than you, but tires out, so stay on his tail to catch him.
+const RACCOON = {
+  every: 2, appear: 30, coins: 7,
+  r: 12, notice: 260, calm: 600, wander: 55,
+  sprint: 235, tired: 110, // you walk at 170
+  drain: 0.3, // stamina used per second of sprinting (full stamina = 3.3s)
+  recover: 0.15, // stamina back per second while tired and still being chased
+  rested: 0.5, // stamina needed before he can sprint again
+};
 const SHOP = [
   { id: "speed", key: "1", icon: "👢", name: "Speed boots", cost: 3, info: "2x walking speed" },
   { id: "axe", key: "2", icon: "🪓", name: "Better axe", cost: 3, info: "chops 2x as fast" },
@@ -185,6 +197,7 @@ const sfx = {
   eat: () => { for (let i = 0; i < 3; i++) noise(0.06, "bandpass", 2500, 0.3, i * 0.13); },
   build: () => { beep(220, 110, 0.12, "triangle", 0.5); beep(220, 110, 0.12, "triangle", 0.5, 0.18); },
   hurt: () => beep(320, 120, 0.25, "sawtooth", 0.15),
+  squeak: () => { beep(1400, 2200, 0.08, "square", 0.08); beep(1600, 2600, 0.08, "square", 0.08, 0.1); },
   cheer: () => [523, 659, 784, 1047].forEach((f, i) => beep(f, f, 0.25, "triangle", 0.3, i * 0.12)),
   growl: (big = false) => {
     const a = getAudio();
@@ -217,7 +230,7 @@ const sfx = {
 
 // ---------- Game state ----------
 let state; // "start" | "playing" | "paused" | "over"
-let player, trees, bears, king, goldTree, fires, homes, villagers, floaters, time, day, flags, won, toastTimer;
+let player, trees, bears, king, goldTree, raccoon, fires, homes, villagers, floaters, time, day, flags, won, toastTimer;
 
 function newGame(quiet = false) {
   player = {
@@ -247,6 +260,7 @@ function newGame(quiet = false) {
   for (let i = 0; i < BEAR_COUNT; i++) bears.push(spawnBear());
   king = null;
   goldTree = null;
+  raccoon = null;
   time = START_TIME;
   day = 1;
   flags = {};
@@ -299,16 +313,36 @@ function spawnGoldTree() {
   return null;
 }
 
+const isRaccoonDay = () => (day - 1) % RACCOON.every === 0;
+
+function spawnRaccoon() {
+  const pos = farSpot(700);
+  return { ...pos, r: RACCOON.r, angle: rand(0, Math.PI * 2), mode: "wander", modeT: 0,
+    stamina: 1, walk: 0, tiredT: 0 };
+}
+
+function compass(from, to) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  const ns = dy < -Math.abs(dx) * 0.4 ? "north" : dy > Math.abs(dx) * 0.4 ? "south" : "";
+  const ew = dx > Math.abs(dy) * 0.4 ? "east" : dx < -Math.abs(dy) * 0.4 ? "west" : "";
+  return ns + ew || "nearby";
+}
+
 function buy(id) {
   const item = SHOP.find((s) => s.id === id);
   if (player.coins < item.cost) {
-    return toast(`${item.icon} ${item.name} costs ${item.cost} 🪙. Chop the golden tree at night!`, 2.5);
+    return toast(`${item.icon} ${item.name} costs ${item.cost} 🪙. Chop the golden tree or catch the raccoon 🦝!`, 2.5);
   }
-  const renewing = player.boosts[id] > 0;
+  const left = player.boosts[id];
+  if (left + BOOST_DAYS * DAY_LENGTH > BOOST_MAX_DAYS * DAY_LENGTH + 1) {
+    return toast(`${item.icon} You already have ${(left / DAY_LENGTH).toFixed(1)} days of ${item.name.toLowerCase()}. Max is ${BOOST_MAX_DAYS} days!`, 2.5);
+  }
   player.coins -= item.cost;
-  player.boosts[id] = BOOST_DAYS * DAY_LENGTH;
+  player.boosts[id] = left + BOOST_DAYS * DAY_LENGTH;
   sfx.cheer();
-  toast(`${item.icon} ${item.name}${renewing ? " renewed" : ""}! ${item.info} for ${BOOST_DAYS} days`, 2.5);
+  toast(left > 0
+    ? `${item.icon} +${BOOST_DAYS} days of ${item.name.toLowerCase()}! ${(player.boosts[id] / DAY_LENGTH).toFixed(1)} days left`
+    : `${item.icon} ${item.name}! ${item.info} for ${BOOST_DAYS} days`, 2.5);
 }
 
 const allBears = () => (king ? [...bears, king] : bears);
@@ -799,7 +833,14 @@ function update(dt) {
     flags = {};
     morning();
   }
-  if (before < DUSK && time >= DUSK) {
+  if (before < RACCOON.appear && time >= RACCOON.appear && isRaccoonDay()) {
+    raccoon = spawnRaccoon();
+    toast(`🦝 A pesky raccoon is hiding somewhere to the ${compass(player, raccoon)}! Catch him for ${RACCOON.coins} 🪙`, 4.5);
+  }
+  if (before < DUSK && time >= DUSK && raccoon) {
+    raccoon = null;
+    toast(`🌅 Sunset! 🦝 The raccoon scampered off. He'll be back in ${RACCOON.every} days`, 3.5);
+  } else if (before < DUSK && time >= DUSK) {
     toast(villagers.length ? "🌅 Sunset! Your woodsmen are heading home. Build a fire!" : "🌅 The sun is setting. Build a fire!");
   }
   if (before < NIGHT_START && time >= NIGHT_START) {
@@ -897,6 +938,7 @@ function update(dt) {
   for (const v of villagers) updateVillager(v, dt);
   for (const b of bears) updateBear(b, dt, sheltered);
   if (king) updateBear(king, dt, sheltered);
+  if (raccoon) updateRaccoon(raccoon, dt);
 
   for (const f of floaters) { f.t -= dt; f.y -= 30 * dt; }
   floaters = floaters.filter((f) => f.t > 0);
@@ -915,6 +957,59 @@ function morning() {
   if (villagers.length && hungry) msg += ` · ${hungry} hungry woodsm${hungry > 1 ? "en" : "an"} won't work 😢`;
   else if (villagers.length) msg += " · Your woodsmen ate breakfast 🍖";
   toast(msg, 4);
+}
+
+function updateRaccoon(r, dt) {
+  const d = dist(r, player);
+  if (d < player.r + r.r + 6) {
+    raccoon = null;
+    player.coins += RACCOON.coins;
+    addFloater(r.x, r.y - 10, `+${RACCOON.coins} 🪙`);
+    sfx.cheer();
+    toast(`🦝 Gotcha! The raccoon gave you ${RACCOON.coins} coins. Spend them in the shop!`, 3.5);
+    return;
+  }
+
+  if (r.mode === "wander" && d < RACCOON.notice) {
+    r.mode = r.stamina >= RACCOON.rested ? "sprint" : "tired";
+    sfx.squeak();
+  } else if (r.mode !== "wander" && d > RACCOON.calm) {
+    r.mode = "wander"; // lost you, so he relaxes
+  }
+
+  let speed;
+  if (r.mode === "wander") {
+    r.stamina = Math.min(1, r.stamina + RACCOON.recover * 2 * dt);
+    r.modeT -= dt;
+    if (r.modeT <= 0) { r.angle = rand(0, Math.PI * 2); r.modeT = rand(1.5, 3.5); }
+    speed = RACCOON.wander;
+  } else {
+    // Run away from the player, steering off the edges of the world.
+    let ax = (r.x - player.x) / (d || 1), ay = (r.y - player.y) / (d || 1);
+    const edge = 160;
+    if (r.x < edge) ax += (edge - r.x) / edge * 1.5;
+    if (r.x > WORLD.w - edge) ax -= (r.x - (WORLD.w - edge)) / edge * 1.5;
+    if (r.y < edge) ay += (edge - r.y) / edge * 1.5;
+    if (r.y > WORLD.h - edge) ay -= (r.y - (WORLD.h - edge)) / edge * 1.5;
+    const want = Math.atan2(ay, ax);
+    let diff = Math.atan2(Math.sin(want - r.angle), Math.cos(want - r.angle));
+    r.angle += clamp(diff, -8 * dt, 8 * dt);
+
+    if (r.mode === "sprint") {
+      r.stamina -= RACCOON.drain * dt;
+      speed = RACCOON.sprint;
+      if (r.stamina <= 0) { r.stamina = 0; r.mode = "tired"; }
+    } else {
+      r.stamina += RACCOON.recover * dt;
+      speed = RACCOON.tired;
+      if (r.stamina >= RACCOON.rested) r.mode = "sprint";
+    }
+  }
+  r.walk += dt * speed * 0.08;
+  const ox = r.x, oy = r.y;
+  moveCircle(r, Math.cos(r.angle) * speed * dt, Math.sin(r.angle) * speed * dt, r.r, true);
+  // Stuck against a wall or a tree while wandering? Pick a new way.
+  if (r.mode === "wander" && Math.hypot(r.x - ox, r.y - oy) < speed * dt * 0.3) r.modeT = 0;
 }
 
 function updateBear(b, dt, playerSafe) {
@@ -1317,6 +1412,60 @@ function drawBear(b) {
   }
 }
 
+function drawRaccoon(r, now) {
+  ctx.save();
+  ctx.translate(r.x, r.y);
+  ctx.fillStyle = "rgba(0,0,0,0.22)";
+  ctx.beginPath(); ctx.ellipse(2, 5, 18, 12, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.rotate(r.angle);
+  const bob = Math.sin(r.walk) * 2.5;
+  // feet
+  ctx.fillStyle = "#3a3a3a";
+  for (const [lx, ly] of [[7, 8], [7, -8], [-7, 8], [-7, -8]]) {
+    ctx.beginPath(); ctx.arc(lx + (ly > 0 ? bob : -bob), ly, 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+  // ringed tail
+  const wag = Math.sin(now * (r.mode === "sprint" ? 18 : 6)) * 0.35;
+  ctx.save();
+  ctx.translate(-12, 0);
+  ctx.rotate(Math.PI + wag);
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = i % 2 ? "#2b2b2b" : "#9e9e9e";
+    ctx.beginPath(); ctx.ellipse(3 + i * 4.5, 0, 3.6, 5 - i * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  // body and head
+  ctx.fillStyle = "#8d8d8d";
+  ctx.beginPath(); ctx.ellipse(0, 0, 13, 10, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(13, 0, 7.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(10, 6.5, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(10, -6.5, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#eeeeee";
+  ctx.beginPath(); ctx.ellipse(17, 0, 4.5, 6, 0, 0, Math.PI * 2); ctx.fill();
+  // bandit mask
+  ctx.fillStyle = "#1c1c1c";
+  ctx.beginPath(); ctx.ellipse(15, 3.4, 2.8, 2.4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(15, -3.4, 2.8, 2.4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.arc(15.5, 3.4, 0.9, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(15.5, -3.4, 0.9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#111";
+  ctx.beginPath(); ctx.arc(21.5, 0, 1.8, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  if (r.mode === "tired") {
+    ctx.font = "16px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("💦", r.x + 14, r.y - 18 + Math.sin(now * 6) * 2);
+  } else if (r.mode === "sprint") {
+    ctx.fillStyle = "rgba(200, 180, 140, 0.5)";
+    for (let i = 1; i <= 3; i++) {
+      const bx = r.x - Math.cos(r.angle) * (14 + i * 7), by = r.y - Math.sin(r.angle) * (14 + i * 7);
+      ctx.beginPath(); ctx.arc(bx + Math.sin(now * 20 + i) * 2, by, 4 - i, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
 function drawDarkness(now, cam) {
   const level = darkness();
   if (level <= 0) return;
@@ -1400,6 +1549,7 @@ function render(now) {
   const things = [];
   for (const t of trees) if (t.alive && inView(t)) things.push({ y: t.y, draw: () => drawTree(t, now) });
   for (const b of allBears()) if (!b.dead && inView(b)) things.push({ y: b.y, draw: () => drawBear(b) });
+  if (raccoon && inView(raccoon)) things.push({ y: raccoon.y, draw: () => drawRaccoon(raccoon, now) });
   for (const v of villagers) if (v.mode !== "sleep" && inView(v)) things.push({ y: v.y, draw: () => drawVillager(v, now) });
   things.push({ y: player.y, draw: () => drawWoodsman(player, now) });
   things.sort((a, b) => a.y - b.y);
@@ -1525,6 +1675,7 @@ function showStart() {
     <h1>🪓 Woodsman</h1>
     <p><b>Goal:</b> build a village of ${GOAL_HOMES} homes 🏠. Every home brings a new woodsman who chops wood for you!</p>
     <p>✨ A <b>golden tree</b> appears every night. Chop it down for 🪙 coins and buy powerups with <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>.</p>
+    <p>🦝 Every ${RACCOON.every} days a <b>pesky raccoon</b> hides in the woods in the daytime. He's fast but gets tired, so stay on his tail and catch him for ${RACCOON.coins} 🪙. Buying a powerup again stacks up more days.</p>
     <p class="touch-only">📱 <b>On a tablet:</b> drag the joystick to walk, hold 🪓 to swing, and tap the buttons to eat, build and shop.</p>
     <ul>
       <li><kbd>WASD</kbd> or arrows: walk</li>
